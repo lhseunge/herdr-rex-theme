@@ -1,0 +1,132 @@
+import { View, div, image, svg } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { theme, run, props, window, shared, setShared, updates, layout, openOverlay, closeOverlay, settings, checking } from "herdr";
+
+function find(node, id) {
+  if (node?.id === id) return node;
+  for (const child of node?.children ?? []) {
+    const found = find(child, id);
+    if (found) return found;
+  }
+  return null;
+}
+
+// The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
+// The sidebar is mid-slide: "sidebar.animating" holds when it started; a slide cut short (a reload)
+// goes stale after a second instead of blocking the next toggle.
+const sliding = () => { const at = shared("sidebar.animating"); return typeof at === "number" && Date.now() - at < 1000; };
+const narrow = () => !sliding() && (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
+
+
+// Slides the sidebar shut or open the way Rex does: the panes resize once, and a copy of the sidebar
+// slides over them in an overlay window (Herdr lays blocks side by side, so only a window can overlap).
+// Closing hides the real sidebar at once, under the copy, and slides the copy out; opening slides the
+// copy in, then shows the real sidebar under it and closes the copy. Shut, the panes keep an 8px left
+// margin ("left-gap"). The copy draws the toggle in place (it counter-slides), so it never seems to move.
+// While the sidebar slides (animateSidebar), a copy of it rides in an overlay window over the panes.
+// Only that copy's rows move: they slide in from the left or out to it ("sidebar.ghost").
+const ghost = (el) => {
+  if (!props()?.overlay) return el;
+  // A block's root can't be moved, so the copy's content rides inside a fixed frame. The id keeps the
+  // moving element the same across renders, which is what lets the transition run.
+  return div().id("ghost-frame").size_full().relative().overflow_hidden()
+    .child(el.id("ghost-root").absolute().top(0).left(ghostOff()).w_full().h_full().transition("left", { duration: GHOST_MS, easing: "ease-in-out" }));
+};
+const ghostOff = () => (shared("sidebar.ghost") === "shown" ? 0 : -((shared("sidebar.width") ?? 300) + 8));
+const GHOST_MS = 200;
+function openToggle() {
+  const z = settings().zoom || 1, mac = window()?.platform === "macos" && !window()?.fullscreen;
+  openOverlay({ mod: "like-rex-chrome", kind: "window", frame: "none", key: "like-rex-sidebar-toggle",
+    at: { x: (mac ? 76 : 10) * z, y: 10 * z }, props: { floatToggle: true } });
+}
+async function animateSidebar(cx) {
+  const node = find(layout(), "sidebar");
+  if (!node || sliding()) return;
+  setShared("sidebar.animating", Date.now());
+  const hidden = Boolean(node.hidden);
+  const S = hidden ? (shared("sidebar.width") ?? node.size?.px ?? 268) : (node.size?.px ?? 268);
+  setShared("sidebar.width", S);
+  // The copy: the sidebar's own blocks, without its size, paint or hidden flag.
+  const copy = JSON.parse(JSON.stringify(node));
+  delete copy.size; delete copy.hidden; delete copy.background; delete copy.min; delete copy.max;
+  copy.id = "sidebar-ghost";
+  setShared("sidebar.ghost", hidden ? "away" : "shown");
+  const id = openOverlay({ kind: "window", frame: "none", at: { x: 0, y: 0 }, width: S, height: 1, layout: copy });
+  await cx.sleep(60);   // let the copy draw before anything under it changes
+  if (!hidden) { run("layout.hide", { id: "sidebar" }); run("layout.show", { id: "left-gap" }); await cx.sleep(16); }
+  setShared("sidebar.ghost", hidden ? "shown" : "away");
+  await cx.sleep(GHOST_MS + 16);
+  if (hidden) { run("layout.hide", { id: "left-gap" }); run("layout.show", { id: "sidebar" }); await cx.sleep(32); }
+  closeOverlay(id);
+  setShared("sidebar.ghost", null);
+  setShared("sidebar.animating", 0);
+}
+
+export default class WorkspaceChrome extends View {
+  // The top row's copy opens the floating toggle: a frameless window at the row's toggle spot, above the
+  // layout, so neither the sidebar nor the panes ever cover or move it. Opening the same key replaces it.
+  init() {
+    if (checking() || props()) return;
+    openToggle();
+  }
+  button(id, label, action) {
+    const t = theme();
+    return div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(action).child(label);
+  }
+  // Files / Changes as icons beside search; open, the button keeps the selected fill.
+  panelButton(id, label, icon) {
+    const t = theme(), root = layout();
+    const panel = find(root, "panel"), body = find(root, "panel-body");
+    const on = Boolean(panel && !panel.hidden && body?.active === id);
+    return this.button(`panel-${id}`, svg(icon).size(15), () => {
+      if (on) run("layout.hide", { id: "panel" });
+      else { run("layout.select", { stack: "panel-body", child: id }); run("layout.show", { id: "panel" }); }
+    }).tooltip(label).when(on, el => el.bg(t.selected).text_color(t.foreground));
+  }
+  render() {
+    const t = theme();
+    const collapsed = narrow();
+    // The fixed 8px margins beside the work area (left-gap, right-gap): nothing to draw.
+    if (props()?.spacer) return div().size_full();
+    if (props()?.floatToggle) {
+      // Pressing it must not drag the window it lives in (button() stops the press).
+      return this.button("sidebar-toggle", svg("mods/like-rex-chrome/sidebar.svg").size(15), (_e, cx) => cx.spawn((cx) => animateSidebar(cx)))
+        .tooltip("Toggle sidebar");
+    }
+    const panels = shared("workspace.panels") ?? ["files", "changes"];
+    if (props()?.footer) {
+      // Settings and Add machine on the left; Go to, Files and Changes on the right. Names show as tooltips.
+      // On the rail only Settings and Add machine stay, stacked.
+      const icon = (id, name, label, action) => div().id(id).relative().size(28).flex_none().flex().items_center().justify_center().rounded(7)
+        .text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
+        .tooltip(label).on_click(action).child(svg(`mods/like-rex-chrome/${name}.svg`).size(15));
+      const ready = div().absolute().top(4).right(4).size(6).rounded_full().bg(t.accent);
+      return ghost((collapsed ? v_flex().items_center().gap(2) : h_flex().px(10).gap(4).items_center())
+        .size_full().bg(t.chrome)
+        .child(icon("settings", "settings", "Settings", () => run("app.settings"))
+          .when(Boolean(updates().app.ready), el => el.child(ready)))
+        .child(icon("machine", "server", "Add machine", () => run("mod.open", { name: "machine-add" })))
+        .when(!collapsed, el => el.child(div().flex_1())
+          .child(this.button("search", svg("mods/like-rex-chrome/search.svg").size(15), () => run("mod.open", { name: "picker" })).tooltip("Go to"))
+          .when(panels.includes("files"), el => el.child(this.panelButton("files", "Files", "mods/files/file.svg")))
+          .when(panels.includes("changes"), el => el.child(this.panelButton("changes", "Changes", "mods/changes/changes.svg")))));
+    }
+    // The top row: the sidebar toggle on the left (after the macOS window buttons), the command palette and new tab on the right.
+    return ghost(h_flex().size_full().bg(t.chrome).pl(collapsed ? 6 : 10).pr(10).gap(4).items_center().text_size(13.5)
+      .when(window()?.platform === "macos" && !window()?.fullscreen && !collapsed, el => el.pl(76))
+      // On the macOS rail the traffic lights fill the row; the tree's » unfolds it.
+      // The sidebar toggle isn't in this row: it floats in a window of its own (floatToggle), so it stays
+      // put while the sidebar slides under it. This spacer keeps its place.
+      .when(!collapsed && !props()?.overlay, el => el.child(div().w(26).flex_none()))
+      // In the sliding copy the floating toggle is covered, so the copy draws one at the same spot that
+      // moves against the slide: on screen it stays put.
+      .when(!collapsed && Boolean(props()?.overlay), el => el.child(div().id("ghost-toggle").size(26).flex_none().flex().items_center().justify_center()
+        .text_color(t.muted).relative().left(-ghostOff()).transition("left", { duration: GHOST_MS, easing: "ease-in-out" })
+        .child(svg("mods/like-rex-chrome/sidebar.svg").size(15))))
+      .when(!collapsed, el => el.child(div().flex_1())
+        // The command palette (cmd-shift-p) toggles: pressing again closes it.
+        .child(this.button("palette", svg("mods/like-rex-chrome/command.svg").size(15), () => run("app.palette")).tooltip("Commands ⌘⇧P"))
+        .child(this.button("tab-new", svg("mods/like-rex-chrome/plus.svg").size(15), () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })).tooltip("New tab"))));
+  }
+}
