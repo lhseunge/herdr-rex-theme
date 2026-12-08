@@ -2,6 +2,13 @@ import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, run, props, window, shared, setShared, updates, layout, openOverlay, closeOverlay, settings, checking } from "herdr";
 
+// Glass: the window blurs what's behind it (layout window_blur), so the sidebar paints no fill of its own
+// and hovers and selections are the text color at low alpha: they read on the blur in light and dark alike.
+// Popovers stay nearly solid, since nothing blurs under an overlay.
+const veil = (c, a) => (/^#[0-9a-f]{6}$/i.test(c) ? c + a : c);
+const glassy = (t) => ({ ...t, chrome: "#00000000", hover: veil(t.foreground, "14"), selected: veil(t.foreground, "1f"), popover: veil(t.popover.slice(0, 7), "eb"), edge: "#ffffff24" });
+// edge: the glass rim, a faint white hairline on cards, popovers and the selected row.
+
 function find(node, id) {
   if (node?.id === id) return node;
   for (const child of node?.children ?? []) {
@@ -20,15 +27,16 @@ const narrow = () => !sliding() && (find(layout(), "sidebar")?.size?.px ?? Infin
 
 // Slides the sidebar shut or open the way Rex does: the panes resize once, and a copy of the sidebar
 // slides over them in an overlay window (Herdr lays blocks side by side, so only a window can overlap).
-// Closing hides the real sidebar at once, under the copy, and slides the copy out; opening slides the
-// copy in, then shows the real sidebar under it and closes the copy. Shut, the panes keep an 8px left
-// margin ("left-gap"). The copy draws the toggle in place (it counter-slides), so it never seems to move.
+// Closing empties the real sidebar under the copy, slides the copy out, then hides the sidebar; opening
+// shows an empty sidebar, slides the copy in over it, then fills it and closes the copy. Shut, the panes
+// keep an 8px left margin ("left-gap"). The copy draws the toggle in place (it counter-slides), so it never seems to move.
 // While the sidebar slides (animateSidebar), a copy of it rides in an overlay window over the panes.
 // Only that copy's rows move: they slide in from the left or out to it ("sidebar.ghost").
 const ghost = (el) => {
   if (!props()?.overlay) return el;
   // A block's root can't be moved, so the copy's content rides inside a fixed frame. The id keeps the
   // moving element the same across renders, which is what lets the transition run.
+  // No fill: it slides over the emptied sidebar, so it looks just like the sidebar it copies.
   return div().id("ghost-frame").size_full().relative().overflow_hidden()
     .child(el.id("ghost-root").absolute().top(0).left(ghostOff()).w_full().h_full().transition("left", { duration: GHOST_MS, easing: "ease-in-out" }));
 };
@@ -50,13 +58,21 @@ async function animateSidebar(cx) {
   const copy = JSON.parse(JSON.stringify(node));
   delete copy.size; delete copy.hidden; delete copy.background; delete copy.min; delete copy.max;
   copy.id = "sidebar-ghost";
+  // The copy slides over an emptied sidebar, never over the panes: the window is see-through and nothing
+  // blurs under an overlay, so panes under the copy would show. The panes resize once, before (opening)
+  // or after (closing) the slide.
+  const parts = (node.children ?? []).map((c) => c.id);
+  const each = (cmd) => parts.forEach((id) => run(cmd, { id }));
+  if (hidden) { each("layout.hide"); run("layout.hide", { id: "left-gap" }); run("layout.show", { id: "sidebar" }); }
   setShared("sidebar.ghost", hidden ? "away" : "shown");
   const id = openOverlay({ kind: "window", frame: "none", at: { x: 0, y: 0 }, width: S, height: 1, layout: copy });
   await cx.sleep(60);   // let the copy draw before anything under it changes
-  if (!hidden) { run("layout.hide", { id: "sidebar" }); run("layout.show", { id: "left-gap" }); await cx.sleep(16); }
+  if (!hidden) { each("layout.hide"); await cx.sleep(16); }
   setShared("sidebar.ghost", hidden ? "shown" : "away");
   await cx.sleep(GHOST_MS + 16);
-  if (hidden) { run("layout.hide", { id: "left-gap" }); run("layout.show", { id: "sidebar" }); await cx.sleep(32); }
+  if (hidden) each("layout.show");
+  else { run("layout.hide", { id: "sidebar" }); run("layout.show", { id: "left-gap" }); each("layout.show"); }
+  await cx.sleep(32);
   closeOverlay(id);
   setShared("sidebar.ghost", null);
   setShared("sidebar.animating", 0);
@@ -70,22 +86,22 @@ export default class WorkspaceChrome extends View {
     openToggle();
   }
   button(id, label, action) {
-    const t = theme();
+    const t = glassy(theme());
     return div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(action).child(label);
   }
   // Files / Changes as icons beside search; open, the button keeps the selected fill.
   panelButton(id, label, icon) {
-    const t = theme(), root = layout();
+    const t = glassy(theme()), root = layout();
     const panel = find(root, "panel"), body = find(root, "panel-body");
     const on = Boolean(panel && !panel.hidden && body?.active === id);
     return this.button(`panel-${id}`, svg(icon).size(15), () => {
       if (on) run("layout.hide", { id: "panel" });
       else { run("layout.select", { stack: "panel-body", child: id }); run("layout.show", { id: "panel" }); }
-    }).tooltip(label).when(on, el => el.bg(t.selected).text_color(t.foreground));
+    }).tooltip(label).when(on, el => el.bg(t.selected).border_1().border_color(t.edge).text_color(t.foreground));
   }
   render() {
-    const t = theme();
+    const t = glassy(theme());
     const collapsed = narrow();
     // The fixed 8px margins beside the work area (left-gap, right-gap): nothing to draw.
     if (props()?.spacer) return div().size_full();
@@ -96,8 +112,8 @@ export default class WorkspaceChrome extends View {
     }
     const panels = shared("workspace.panels") ?? ["files", "changes"];
     if (props()?.footer) {
-      // Settings and Add machine on the left; Go to, Files and Changes on the right. Names show as tooltips.
-      // On the rail only Settings and Add machine stay, stacked.
+      // Settings, Appearance and Add machine on the left; Go to, Files and Changes on the right. Names show as tooltips.
+      // On the rail only those three stay, stacked.
       const icon = (id, name, label, action) => div().id(id).relative().size(28).flex_none().flex().items_center().justify_center().rounded(7)
         .text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
         .tooltip(label).on_click(action).child(svg(`mods/like-rex-chrome/${name}.svg`).size(15));
@@ -106,6 +122,11 @@ export default class WorkspaceChrome extends View {
         .size_full().bg(t.chrome)
         .child(icon("settings", "settings", "Settings", () => run("app.settings"))
           .when(Boolean(updates().app.ready), el => el.child(ready)))
+        // Appearance: a popup with the glass switch (mods/like-rex-appearance).
+        // It opens just above the button, where it was pressed.
+        .child(icon("appearance", "appearance", "Appearance", () => openOverlay({ mod: "like-rex-appearance", kind: "popup", frame: "none", width: 260, height: 104,
+          at: this.pressedAt ? { x: Math.max(8, this.pressedAt.x - 20), y: Math.max(8, this.pressedAt.y - 104 - 24) } : "pointer" }))
+          .on_mouse_down("left", (e) => { this.pressedAt = e.position; }))
         .child(icon("machine", "server", "Add machine", () => run("mod.open", { name: "machine-add" })))
         .when(!collapsed, el => el.child(div().flex_1())
           .child(this.button("search", svg("mods/like-rex-chrome/search.svg").size(15), () => run("mod.open", { name: "picker" })).tooltip("Go to"))

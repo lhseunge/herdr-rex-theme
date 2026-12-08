@@ -8,6 +8,13 @@ import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { panes, props, run, theme, home, layout, window, shared, setShared, focused, nextCommand, openOverlay, closeOverlay, settings } from "herdr";
 
+// Glass: the window blurs what's behind it (layout window_blur), so the sidebar paints no fill of its own
+// and hovers and selections are the text color at low alpha: they read on the blur in light and dark alike.
+// Popovers stay nearly solid, since nothing blurs under an overlay.
+const veil = (c, a) => (/^#[0-9a-f]{6}$/i.test(c) ? c + a : c);
+const glassy = (t) => ({ ...t, chrome: "#00000000", hover: veil(t.foreground, "14"), selected: veil(t.foreground, "1f"), popover: veil(t.popover.slice(0, 7), "eb"), edge: "#ffffff24" });
+// edge: the glass rim, a faint white hairline on cards, popovers and the selected row.
+
 // Match the first visible tab frame, including the active child of a stack.
 function paneFrame(node) {
   if (!node || node.hidden) return null;
@@ -38,9 +45,9 @@ function find(node, id) {
 const sliding = () => { const at = shared("sidebar.animating"); return typeof at === "number" && Date.now() - at < 1000; };
 // Slides the sidebar shut or open the way Rex does: the panes resize once, and a copy of the sidebar
 // slides over them in an overlay window (Herdr lays blocks side by side, so only a window can overlap).
-// Closing hides the real sidebar at once, under the copy, and slides the copy out; opening slides the
-// copy in, then shows the real sidebar under it and closes the copy. Shut, the panes keep an 8px left
-// margin ("left-gap"). The copy draws the toggle in place (it counter-slides), so it never seems to move.
+// Closing empties the real sidebar under the copy, slides the copy out, then hides the sidebar; opening
+// shows an empty sidebar, slides the copy in over it, then fills it and closes the copy. Shut, the panes
+// keep an 8px left margin ("left-gap"). The copy draws the toggle in place (it counter-slides), so it never seems to move.
 const GHOST_MS = 200;
 async function animateSidebar(cx) {
   const node = find(layout(), "sidebar");
@@ -53,13 +60,21 @@ async function animateSidebar(cx) {
   const copy = JSON.parse(JSON.stringify(node));
   delete copy.size; delete copy.hidden; delete copy.background; delete copy.min; delete copy.max;
   copy.id = "sidebar-ghost";
+  // The copy slides over an emptied sidebar, never over the panes: the window is see-through and nothing
+  // blurs under an overlay, so panes under the copy would show. The panes resize once, before (opening)
+  // or after (closing) the slide.
+  const parts = (node.children ?? []).map((c) => c.id);
+  const each = (cmd) => parts.forEach((id) => run(cmd, { id }));
+  if (hidden) { each("layout.hide"); run("layout.hide", { id: "left-gap" }); run("layout.show", { id: "sidebar" }); }
   setShared("sidebar.ghost", hidden ? "away" : "shown");
   const id = openOverlay({ kind: "window", frame: "none", at: { x: 0, y: 0 }, width: S, height: 1, layout: copy });
   await cx.sleep(60);   // let the copy draw before anything under it changes
-  if (!hidden) { run("layout.hide", { id: "sidebar" }); run("layout.show", { id: "left-gap" }); await cx.sleep(16); }
+  if (!hidden) { each("layout.hide"); await cx.sleep(16); }
   setShared("sidebar.ghost", hidden ? "shown" : "away");
   await cx.sleep(GHOST_MS + 16);
-  if (hidden) { run("layout.hide", { id: "left-gap" }); run("layout.show", { id: "sidebar" }); await cx.sleep(32); }
+  if (hidden) each("layout.show");
+  else { run("layout.hide", { id: "sidebar" }); run("layout.show", { id: "left-gap" }); each("layout.show"); }
+  await cx.sleep(32);
   closeOverlay(id);
   setShared("sidebar.ghost", null);
   setShared("sidebar.animating", 0);
@@ -110,7 +125,7 @@ export default class Pane extends View {
   }
 
   render(cx) {
-    const t = theme();
+    const t = glassy(theme());
     const p = this.me();
     if (!p) return div();
     const name = p.name || ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "shell";
@@ -136,7 +151,7 @@ export default class Pane extends View {
       .px(10)
       .gap(8)
       .items_center()
-      .bg(t.chrome)
+      // No fill: the header is part of the card, tinted by the pane frame's background in the layout.
       .text_size(12)
       .on_hover((hovered, cx) => { this.hovered = hovered; cx.notify(); })
       .on_click(() => run("pane.focus", { pane }))

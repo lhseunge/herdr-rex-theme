@@ -4,6 +4,13 @@ import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Popover } from "gpui-base";
 import { spaces, machines, agents, panes, terminals, focused, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout } from "herdr";
 
+// Glass: the window blurs what's behind it (layout window_blur), so the sidebar paints no fill of its own
+// and hovers and selections are the text color at low alpha: they read on the blur in light and dark alike.
+// Popovers stay nearly solid, since nothing blurs under an overlay.
+const veil = (c, a) => (/^#[0-9a-f]{6}$/i.test(c) ? c + a : c);
+const glassy = (t) => ({ ...t, chrome: "#00000000", hover: veil(t.foreground, "14"), selected: veil(t.foreground, "1f"), popover: veil(t.popover.slice(0, 7), "eb"), edge: "#ffffff24" });
+// edge: the glass rim, a faint white hairline on cards, popovers and the selected row.
+
 function find(node, id) {
   if (node?.id === id) return node;
   for (const child of node?.children ?? []) {
@@ -80,6 +87,7 @@ const ghost = (el) => {
   if (!props()?.overlay) return el;
   // A block's root can't be moved, so the copy's content rides inside a fixed frame. The id keeps the
   // moving element the same across renders, which is what lets the transition run.
+  // No fill: it slides over the emptied sidebar, so it looks just like the sidebar it copies.
   return div().id("ghost-frame").size_full().relative().overflow_hidden()
     .child(el.id("ghost-root").absolute().top(0).left(ghostOff()).w_full().h_full().transition("left", { duration: GHOST_MS, easing: "ease-in-out" }));
 };
@@ -194,7 +202,7 @@ export default class SpaceTree extends View {
 
   // One tree row: indent (pad overrides it), chevron (unless the row draws its own at its end), then the content.
   row(t, { id, depth, can, on, onClick, children, lead = true, pad }) {
-    return h_flex().id(`row-${id}`).h(depth === 0 ? 32 : 28).flex_none().pl(pad ?? 4 + depth * 16).pr(8).gap(6).rounded(7).items_center().cursor_pointer()
+    return h_flex().id(`row-${id}`).h(depth === 0 ? 32 : 28).flex_none().pl(pad ?? 4 + depth * 16).pr(8).gap(6).rounded(8).border_1().border_color(on ? t.edge : "#00000000").items_center().cursor_pointer()
       .when(on, (el) => el.bg(t.selected))
       .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click(onClick)
@@ -418,7 +426,7 @@ export default class SpaceTree extends View {
     const visible = this.shown && shared("like-rex-tree.popClosing") !== pop;
     const motion = { duration: POP_ANIM, easing: "ease-out" };
     return v_flex().id("pop").relative().w_full().p(6).text_size(13)
-      .bg(t.popover).rounded(10)
+      .bg(t.popover).rounded(14).border_1().border_color(t.edge).shadow_lg()
       .left(visible ? 0 : -6).opacity(visible ? 1 : 0).transition("left", motion).transition("opacity", motion)
       .on_hover((inside, cx) => {
         if (inside) { setShared("like-rex-tree.popHover", pop); return; }
@@ -426,7 +434,7 @@ export default class SpaceTree extends View {
         cx.spawn(async (cx) => { await cx.sleep(250); await closePopIfLeft(pop, cx); });
       })
       .child(div().px(8).pt(2).pb(6).text_size(12).font_semibold().text_color(t.foreground).truncate().child(tab?.name && tab.named ? tab.name : `${ps.length} panes`))
-      .children(ps.slice(0, MAX).map((p) => h_flex().id(`pop-${p.pane}`).px(8).py(5).gap(8).rounded(7).items_start().cursor_pointer()
+      .children(ps.slice(0, MAX).map((p) => h_flex().id(`pop-${p.pane}`).px(8).py(5).gap(8).rounded(8).border_1().border_color(p.pane === last ? t.edge : "#00000000").items_start().cursor_pointer()
         .when(p.pane === last, (el) => el.bg(t.selected))
         .hover((s) => s.bg(t.hover))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -487,7 +495,7 @@ export default class SpaceTree extends View {
             .child(machineIcon(this.pick, 18))
             .child(svg("mods/workspace-chrome/chevron-down.svg").size(11).flex_none().text_color(t.dim)))
           // A fixed-height frame: a scroll area needs a definite height to scroll inside the popover layer.
-          .content(div().w(200).h(248).p(4).rounded(9).bg(t.popover).child(v_flex().id("me-icon-list").size_full()
+          .content(div().w(200).h(248).p(4).rounded(12).border_1().border_color(t.edge).shadow_lg().bg(t.popover).child(v_flex().id("me-icon-list").size_full()
             .overflow_y_scrollbar()
             .children(ICONS.map((icon) => h_flex().id(`icon-${icon}`).h(32).px(8).gap(9).flex_none().items_center().rounded(6).cursor_pointer()
               .text_color(icon === this.pick ? t.foreground : t.muted)
@@ -506,7 +514,7 @@ export default class SpaceTree extends View {
   }
 
   render(cx) {
-    const t = theme();
+    const t = glassy(theme());
     if (props() && "editMachine" in props()) return this.edit(t);
     if (props()?.pop) return this.pop(t);
     // Herdr only reports the window's focused pane: remember each tab's last one, for grouped rows and their list.
