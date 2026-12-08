@@ -105,7 +105,9 @@
                   "focus": {
                     "width": 1,
                     "color": "#ffffff40"
-                  }
+                  },
+                  "shadow": "lg",
+                  "veil": 0.3
                 }
               }
             },
@@ -140,7 +142,9 @@
               },
               "min": 280,
               "max": 900,
-              "hidden": true
+              "hidden": true,
+              "shadow": "lg",
+              "radius": 12
             }
           ],
           "padding": [
@@ -175,7 +179,7 @@
   ],
   "titlebar": "none",
   "traffic_lights": [
-    12,
+    18,
     16
   ],
   "preview": "layouts/like-rex.svg",

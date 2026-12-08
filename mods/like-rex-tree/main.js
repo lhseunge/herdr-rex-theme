@@ -89,7 +89,9 @@ const ghost = (el) => {
   // moving element the same across renders, which is what lets the transition run.
   // No fill: it slides over the emptied sidebar, so it looks just like the sidebar it copies.
   return div().id("ghost-frame").size_full().relative().overflow_hidden()
-    .child(el.id("ghost-root").absolute().top(0).left(ghostOff()).w_full().h_full().transition("left", { duration: GHOST_MS, easing: "ease-in-out" }));
+    .child(el.id("ghost-root").absolute().top(0).left(ghostOff()).w_full().h_full().transition("left", { duration: GHOST_MS, easing: "ease-in-out" })
+      // It fades as it goes: in while sliding in, out while sliding out.
+      .opacity(shared("sidebar.ghost") === "shown" ? 1 : 0).transition("opacity", { duration: GHOST_MS, easing: "ease-in-out" }));
 };
 const ghostOff = () => (shared("sidebar.ghost") === "shown" ? 0 : -((shared("sidebar.width") ?? 300) + 8));
 const FADE = 200;

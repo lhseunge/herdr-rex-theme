@@ -1,5 +1,6 @@
 {
   "layout:like-rex": {
-    "cmd-b": "like-rex-pane.sidebar"
+    "cmd-b": "like-rex-pane.sidebar",
+    "cmd-p": "mod.open:like-rex-picker"
   }
 }

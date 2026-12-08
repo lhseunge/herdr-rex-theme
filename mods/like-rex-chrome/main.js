@@ -38,14 +38,26 @@ const ghost = (el) => {
   // moving element the same across renders, which is what lets the transition run.
   // No fill: it slides over the emptied sidebar, so it looks just like the sidebar it copies.
   return div().id("ghost-frame").size_full().relative().overflow_hidden()
-    .child(el.id("ghost-root").absolute().top(0).left(ghostOff()).w_full().h_full().transition("left", { duration: GHOST_MS, easing: "ease-in-out" }));
+    .child(el.id("ghost-root").absolute().top(0).left(ghostOff()).w_full().h_full().transition("left", { duration: GHOST_MS, easing: "ease-in-out" })
+      // It fades as it goes: in while sliding in, out while sliding out.
+      .opacity(shared("sidebar.ghost") === "shown" ? 1 : 0).transition("opacity", { duration: GHOST_MS, easing: "ease-in-out" }));
 };
 const ghostOff = () => (shared("sidebar.ghost") === "shown" ? 0 : -((shared("sidebar.width") ?? 300) + 8));
 const GHOST_MS = 200;
+// Where the toggle went last ("x,y"). A reload can open it before the window's facts are in (no
+// platform yet), which puts it where the traffic lights are; the top row reopens it once they differ.
+let toggleAt = null;
 function openToggle() {
-  const z = settings().zoom || 1, mac = window()?.platform === "macos" && !window()?.fullscreen;
-  openOverlay({ mod: "like-rex-chrome", kind: "window", frame: "none", key: "like-rex-sidebar-toggle",
-    at: { x: (mac ? 76 : 10) * z, y: 10 * z }, props: { floatToggle: true } });
+  if (!window()) return;
+  const z = settings().zoom || 1, mac = window().platform === "macos" && !window().fullscreen;
+  const at = { x: (mac ? 82 : 10) * z, y: 10 * z };
+  if (toggleAt === `${at.x},${at.y}`) return;
+  toggleAt = `${at.x},${at.y}`;
+  // No `key`: a keyed window remembers where it was last dropped and reopens there, ignoring `at`, so
+  // one stray drag left the toggle on the traffic lights for good. The open one is closed by its id instead.
+  const old = shared("like-rex-chrome.toggle");
+  if (old) closeOverlay(old);
+  setShared("like-rex-chrome.toggle", openOverlay({ mod: "like-rex-chrome", kind: "window", frame: "none", at, props: { floatToggle: true } }));
 }
 async function animateSidebar(cx) {
   const node = find(layout(), "sidebar");
@@ -80,7 +92,7 @@ async function animateSidebar(cx) {
 
 export default class WorkspaceChrome extends View {
   // The top row's copy opens the floating toggle: a frameless window at the row's toggle spot, above the
-  // layout, so neither the sidebar nor the panes ever cover or move it. Opening the same key replaces it.
+  // layout, so neither the sidebar nor the panes ever cover or move it. openToggle replaces the open one.
   init() {
     if (checking() || props()) return;
     openToggle();
@@ -129,13 +141,14 @@ export default class WorkspaceChrome extends View {
           .on_mouse_down("left", (e) => { this.pressedAt = e.position; }))
         .child(icon("machine", "server", "Add machine", () => run("mod.open", { name: "machine-add" })))
         .when(!collapsed, el => el.child(div().flex_1())
-          .child(this.button("search", svg("mods/like-rex-chrome/search.svg").size(15), () => run("mod.open", { name: "picker" })).tooltip("Go to"))
+          .child(this.button("search", svg("mods/like-rex-chrome/search.svg").size(15), () => run("mod.open", { name: "like-rex-picker" })).tooltip("Go to"))
           .when(panels.includes("files"), el => el.child(this.panelButton("files", "Files", "mods/files/file.svg")))
           .when(panels.includes("changes"), el => el.child(this.panelButton("changes", "Changes", "mods/changes/changes.svg")))));
     }
+    if (!checking() && !props()) openToggle();
     // The top row: the sidebar toggle on the left (after the macOS window buttons), the command palette and new tab on the right.
     return ghost(h_flex().size_full().bg(t.chrome).pl(collapsed ? 6 : 10).pr(10).gap(4).items_center().text_size(13.5)
-      .when(window()?.platform === "macos" && !window()?.fullscreen && !collapsed, el => el.pl(76))
+      .when(window()?.platform === "macos" && !window()?.fullscreen && !collapsed, el => el.pl(82))
       // On the macOS rail the traffic lights fill the row; the tree's » unfolds it.
       // The sidebar toggle isn't in this row: it floats in a window of its own (floatToggle), so it stays
       // put while the sidebar slides under it. This spacer keeps its place.

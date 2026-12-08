@@ -143,7 +143,7 @@ export default class Pane extends View {
     // Where this header's content starts: the left margin (shut) or the sidebar and its edge (open), then the pane's inset.
     const left = (!sb || sb.hidden ? 8 : sw + 1) + 18;
     // The window buttons, then the floating sidebar toggle (like-rex-chrome) and a little air.
-    const clear = (lights ? 76 : 10) + 34;
+    const clear = (lights ? 82 : 10) + 34;
     const gap = first ? Math.max(0, clear - left) : 0;
     return h_flex()
       .id(`pane-head-${pane}`)
